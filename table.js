@@ -1,64 +1,75 @@
-const tableEl = document.querySelector(".table");
-const letters = ["a", "b", "c", "d", "e", "f", "g", "h"];
-const timers = {};
+const API_TABLE_URL = "http://localhost:8000/api/table";
+const COLS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
-function assignCellIds() {
-    const trs = tableEl.querySelectorAll("tr");
-    for (let r = 2; r < trs.length; r++) {
+function setupTable() {
+    const table = document.querySelector(".table");
+    if (!table) return;
+
+    const rows = table.querySelectorAll("tr");
+    // الصفان 0 و 1 للعناوين، والصفوف من 2 إلى 9 هي الصفوف 1 إلى 8
+    for (let r = 2; r < rows.length; r++) {
         const rowNum = r - 1;
-        const tds = trs[r].querySelectorAll("td");
-        for (let c = 1; c <= 8; c++) {
-            if (tds[c]) {
-                const letter = letters[c - 1];
-                const id = `${letter}${rowNum}`;
-                tds[c].dataset.cellId = id;
-                tds[c].dataset.colLetter = letter;
-                tds[c].dataset.rowNum = rowNum;
-                tds[c].title = `خلية: ${id}`;
-            }
-        }
+        const cells = rows[r].querySelectorAll('td[contenteditable="true"]');
+        
+        cells.forEach((td, colIndex) => {
+            const colChar = COLS[colIndex];
+            if (!colChar) return;
+
+            const cellId = `${colChar}${rowNum}`;
+            td.dataset.cellId = cellId;
+            td.title = `${cellId} : خلية`;
+
+            // الحفظ عند الخروج من الخلية
+            td.addEventListener("blur", () => {
+                saveCell(cellId, td.textContent.trim());
+            });
+
+            // الحفظ عند الضغط على زر Enter
+            td.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    td.blur();
+                }
+            });
+        });
     }
+
+    loadTableData();
+    setInterval(loadTableData, 3000);
 }
 
-tableEl.addEventListener("input", (e) => {
-    const cell = e.target;
-    if (cell.tagName === "TD" && cell.dataset.cellId) {
-        const id = cell.dataset.cellId;
-        clearTimeout(timers[id]);
-        timers[id] = setTimeout(async () => {
-            await fetch("/api/table/cell", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    cell_id: id,
-                    col_letter: cell.dataset.colLetter,
-                    row_num: parseInt(cell.dataset.rowNum),
-                    value: cell.innerText.trim()
-                })
-            });
-            console.log(`💾 تم الحفظ التلقائي: [${id}] = ${cell.innerText.trim()}`);
-        }, 500);
-    }
-});
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", setupTable);
+} else {
+    setupTable();
+}
 
-async function restoreCells() {
+async function loadTableData() {
     try {
-        const res = await fetch("/api/table/cells");
+        const res = await fetch(API_TABLE_URL);
+        if (!res.ok) return;
         const data = await res.json();
-        const saved = data.cells || {};
-        document.querySelectorAll(".table td[data-cell-id]").forEach(td => {
-            const id = td.dataset.cellId;
-            if (saved[id] !== undefined) {
-                td.innerText = saved[id];
+
+        Object.keys(data).forEach(cellId => {
+            const cell = document.querySelector(`td[data-cell-id="${cellId}"]`);
+            if (cell && document.activeElement !== cell) {
+                cell.textContent = data[cellId];
             }
         });
     } catch (err) {
-        console.error("خطأ في استرجاع الخلايا:", err);
+        console.error("خطأ في جلب بيانات الجدول:", err);
     }
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-    assignCellIds();
-    restoreCells();
-});
+async function saveCell(cellId, value) {
+    try {
+        await fetch(API_TABLE_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cell_id: cellId, value: value })
+        });
+    } catch (err) {
+        console.error(`خطأ في حفظ الخلية ${cellId}:`, err);
+    }
+}
 
