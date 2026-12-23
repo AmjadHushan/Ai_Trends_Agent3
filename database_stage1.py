@@ -1,86 +1,99 @@
 import sqlite3
-import os
-import time
+from datetime import datetime
 
-class TrendsDatabaseAgent:
-   def __init__(self, db_path="trends_stage_db.sqlite"):
-       self.db_path = db_path
-       self.init_database()
+DB_PATH = "trends_stage_db.sqlite"
 
-   def init_database(self):
-       """تأسيس الجداول المنفصلة وتفعيل وضع WAL لمنع التجميد"""
-       conn = sqlite3.connect(self.db_path, check_same_thread=False)
-       cursor = conn.cursor()
-       cursor.execute("PRAGMA journal_mode=WAL;")
-      
-       # 1. قائمة نتائج الكشط التلقائي
-       cursor.execute('''
-           CREATE TABLE IF NOT EXISTS scraped_trends (
-               concept_id TEXT PRIMARY KEY,
-               trend_keyword TEXT,
-               engineered_title TEXT UNIQUE,
-               status TEXT DEFAULT 'PENDING',
-               telegram_message_id INTEGER DEFAULT NULL
-           )''')
-          
-       # 2. قائمة التوجيهات والأوامر البشرية المباشرة
-       cursor.execute('''
-           CREATE TABLE IF NOT EXISTS human_commands (
-               command_id TEXT PRIMARY KEY,
-               user_prompt TEXT,
-               status TEXT DEFAULT 'PENDING',
-               telegram_message_id INTEGER DEFAULT NULL
-           )''')
-          
-       conn.commit()
-       conn.close()
+def get_connection():
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    return conn
 
-   def insert_scraped_trend(self, concept_id, keyword, title):
-       """حقن نتائج الكشط في الجدول الخاص بها بحالة PENDING"""
-       conn = sqlite3.connect(self.db_path, check_same_thread=False)
-       cursor = conn.cursor()
-       try:
-           cursor.execute('''
-               INSERT INTO scraped_trends (concept_id, trend_keyword, engineered_title)
-               VALUES (?, ?, ?)''', (concept_id, keyword, title))
-           conn.commit()
-           return True
-       except sqlite3.IntegrityError:
-           return False
-       finally:
-           conn.close()
+def init_db():
+    conn = get_connection()
+    cursor = conn.cursor()
 
-   def insert_human_command(self, command_id, user_text):
-       """حقن الأوامر والتوجيهات البشرية المباشرة في الجدول الخاص بها بحالة PENDING"""
-       conn = sqlite3.connect(self.db_path, check_same_thread=False)
-       cursor = conn.cursor()
-       try:
-           cursor.execute('''
-               INSERT INTO human_commands (command_id, user_prompt)
-               VALUES (?, ?)''', (command_id, user_text))
-           conn.commit()
-           print(f"💾 [جدول البشر]: تم حفظ التوجيه البشري على القرص: {user_text}")
-           return True
-       except sqlite3.IntegrityError:
-           return False
-       finally:
-           conn.close()
+    # 1. جدول رسائل الشات
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS chat_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sender TEXT NOT NULL,
+            message TEXT NOT NULL,
+            timestamp TEXT NOT NULL
+        )
+    """)
 
-   def update_trend_status(self, concept_id, new_status):
-       """تغيير قيمة وحالة موضوع الكشط عند الاختيار"""
-       conn = sqlite3.connect(self.db_path, check_same_thread=False)
-       cursor = conn.cursor()
-       cursor.execute("UPDATE scraped_trends SET status = ? WHERE concept_id = ?", (new_status, concept_id))
-       conn.commit()
-       conn.close()
+    # 2. جدول خلايا الجدول (a1 إلى i8)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS table_cells (
+            cell_id TEXT PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT ''
+        )
+    """)
 
-   def update_command_status(self, command_id, new_status):
-       """تغيير قيمة وحالة الأمر البشري عند الاختيار والتنفيذ"""
-       conn = sqlite3.connect(self.db_path, check_same_thread=False)
-       cursor = conn.cursor()
-       cursor.execute("UPDATE human_commands SET status = ? WHERE command_id = ?", (new_status, command_id))
-       conn.commit()
-       conn.close()
+    # 3. جدول الأزرار (q1 إلى q5)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS ui_buttons (
+            btn_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL DEFAULT 'OFF',
+            extra_value TEXT NOT NULL DEFAULT ''
+        )
+    """)
 
+    # 4. جدول شريط التقدم (Progress)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS system_progress (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            percentage INTEGER NOT NULL DEFAULT 0,
+            status_text TEXT NOT NULL DEFAULT 'النظام جاهز في وضع الاستعداد...'
+        )
+    """)
 
+    # تهيئة خلايا الجدول من a1 إلى i8 إذا لم تكن موجودة
+    cols = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']
+    for r in range(1, 9):
+        for c in cols:
+            cell_id = f"{c}{r}"
+            cursor.execute("INSERT OR IGNORE INTO table_cells (cell_id, value) VALUES (?, '')", (cell_id,))
+
+    # تهيئة الأزرار من q1 إلى q5
+    default_buttons = [
+        ('q1', 'OFF', ''),       # مفتاح التبديل الأول
+        ('q2', 'OFF', '30'),     # مفتاح التبديل الثاني + قيمة القائمة
+        ('q3', '0', ''),         # زر Clean Data (يحفظ القيمة/الضغطات فقط)
+        ('q4', 'OFF', ''),       # زر Start
+        ('q5', '5', ''),         # حقل الانتظار بالدقائق
+
+        ('q6', 'OFF', 'lampe1'), # اللمبة 1
+        ('q7', 'OFF', 'lampe2'), # اللمبة 2
+        ('q8', 'OFF', 'lampe3'), # اللمبة 3 (الأوركسترا)
+        ('q9', 'OFF', 'lampe4'), # اللمبة 4 (Ollama)
+        ('q10','OFF', 'lampe5'), # اللمبة 5 (المترجم)
+        ('q11', 'OFF', 'lampe5'), # اللمبة 6 (الكاتب)
+    ]
+    for btn_id, state, extra in default_buttons:
+        cursor.execute(
+            "INSERT OR IGNORE INTO ui_buttons (btn_id, state, extra_value) VALUES (?, ?, ?)",
+            (btn_id, state, extra)
+        )
+
+    # تهيئة شريط التقدم
+    cursor.execute(
+        "INSERT OR IGNORE INTO system_progress (id, percentage, status_text) VALUES (1, 0, 'النظام جاهز في وضع الاستعداد...')"
+    )
+
+    # رسالة ترحيبية أولية في الشات إذا كان فارغاً
+    cursor.execute("SELECT COUNT(*) FROM chat_messages")
+    if cursor.fetchone()[0] == 0:
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cursor.execute(
+            "INSERT INTO chat_messages (sender, message, timestamp) VALUES (?, ?, ?)",
+            ("bot", "النظام جاهز بانتظار التشغيل...", now)
+        )
+
+    conn.commit()
+    conn.close()
+
+if __name__ == "__main__":
+    init_db()
+    print("Database Stage 1 Initialized Successfully!")
 
