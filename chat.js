@@ -1,59 +1,55 @@
-const chatBox = document.getElementById("chat-box");
-const chatInput = document.getElementById("chat-in");
-const chatSendBtn = document.getElementById("chat-send");
-
 let lastMessageCount = 0;
 
-// إرسال رسالة إلى الخادم
-async function sendChatMessage() {
-    const text = chatInput.value.trim();
-    if (!text) return;
-    chatInput.value = "";
+document.addEventListener("DOMContentLoaded", () => {
+    const sendBtn = document.getElementById("chat-send");
+    const input = document.getElementById("chat-in");
 
+    sendBtn.addEventListener("click", sendMessage);
+    input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") sendMessage();
+    });
+
+    fetchMessages();
+    setInterval(fetchMessages, 1500); // تحديث الشات كل 1.5 ثانية من قاعدة البيانات
+});
+
+async function fetchMessages() {
+    try {
+        const res = await fetch("/api/chat");
+        const messages = await res.json();
+        
+        if (messages.length !== lastMessageCount) {
+            const chatBox = document.getElementById("chat-box");
+            chatBox.innerHTML = "";
+            messages.forEach(m => {
+                const div = document.createElement("div");
+                div.className = `msg ${m.sender}`;
+                div.textContent = m.message;
+                chatBox.appendChild(div);
+            });
+            chatBox.scrollTop = chatBox.scrollHeight;
+            lastMessageCount = messages.length;
+        }
+    } catch (err) {
+        console.error("خطأ في جلب الرسائل:", err);
+    }
+}
+
+async function sendMessage() {
+    const input = document.getElementById("chat-in");
+    const text = input.value.trim();
+    if (!text) return;
+
+    input.value = "";
     try {
         await fetch("/api/chat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: text })
+            body: JSON.stringify({ sender: "user", message: text })
         });
-        fetchStatus();
+        fetchMessages();
     } catch (err) {
-        console.error("❌ خطأ في إرسال الرسالة:", err);
+        console.error("خطأ في إرسال الرسالة:", err);
     }
 }
-
-// ربط زر الإرسال ومفتاح Enter في الكيبورد
-chatSendBtn.addEventListener("click", sendChatMessage);
-chatInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-        e.preventDefault();
-        sendChatMessage();
-    }
-});
-
-// جلب الرسائل من قاعدة البيانات وتحديث الشات دورياً
-async function fetchStatus() {
-    try {
-        const res = await fetch("/api/status");
-        const data = await res.json();
-
-        if (data.messages && data.messages.length !== lastMessageCount) {
-            chatBox.innerHTML = "";
-            data.messages.forEach(msg => {
-                const div = document.createElement("div");
-                div.className = `msg ${msg.sender}`;
-                div.style.whiteSpace = "pre-line";
-                div.innerText = msg.text;
-                chatBox.appendChild(div);
-            });
-            chatBox.scrollTop = chatBox.scrollHeight;
-            lastMessageCount = data.messages.length;
-        }
-    } catch (err) {
-        console.error("خطأ في جلب رسائل الشات:", err);
-    }
-}
-
-setInterval(fetchStatus, 1000);
-fetchStatus();
 
