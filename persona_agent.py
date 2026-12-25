@@ -1,9 +1,34 @@
 # persona_agent.py
 import json
+import time
 import urllib.request
+import urllib.error
 from database_stage3_topics import get_db3_connection, update_story_characters
 
-OLLAMA_URL = "http://127.0.0.1:11434"
+def query_gemini_cloud(prompt_text: str) -> str:
+    with open("config.json", "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    api_host = "https://" + "generativelanguage." + "googleapis.com" + "/v1beta/models"
+    endpoint = f"{api_host}/{cfg['model']}:generateContent?key={cfg['gemini_api_key']}"
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": prompt_text}]}]
+    }).encode("utf-8")
+
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(endpoint, data=payload, headers={"Content-Type": "application/json"})
+            resp_data = json.loads(urllib.request.urlopen(req, timeout=180).read())
+            candidates = resp_data.get("candidates", [])
+            if not candidates or "content" not in candidates[0]:
+                raise ValueError(f"تم حجب الرد أو فرغ: {resp_data}")
+            return candidates[0]["content"]["parts"][0]["text"].strip()
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 503) and attempt < 2:
+                time.sleep(8)
+                continue
+            err = e.read().decode("utf-8", errors="ignore")
+            raise RuntimeError(f"HTTP {e.code}: {err[:200]}")
+    return ""
 
 class CinematicPersonaAgent:
     def __init__(self):
@@ -11,32 +36,8 @@ class CinematicPersonaAgent:
             "وثائقي غامض": "Dramatically Deep & Whispering (عميق، غامض وجهير)",
             "إثارة علمية": "Energetic, Fast-Paced & Intense (سريع، حماسي وقوي الإيقاع)",
             "تحقيق درامي واقعي": "Serious, Authoritative & Grounded (جاد، سلطوي وواقعي الثبات)",
-            "تشويقي محايد": "Suspenseful, Moderate & Captivating (تشويقي، معتدل وجاذب للانتباه)"
+            "تشويقي محايد": "Suspenseful, Moderate & Captivating (تشويقي، معتدل وجاذب للانتباه)",
         }
-
-    def _call_ollama(self, model_name: str, prompt: str, temp: float = 0.2, max_tokens: int = 1100) -> str:
-        payload = json.dumps({
-            "model": model_name,
-            "messages": [{"role": "user", "content": prompt}],
-            "stream": False,
-            "options": {
-                "temperature": temp,
-                "repeat_penalty": 1.15,
-                "num_predict": max_tokens
-            }
-        }).encode("utf-8")
-
-        req = urllib.request.Request(
-            f"{OLLAMA_URL}/api/chat",
-            data=payload,
-            headers={"Content-Type": "application/json"}
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=150) as resp:
-                result = json.loads(resp.read().decode("utf-8"))
-                return result.get("message", {}).get("content", "").strip()
-        except Exception:
-            return ""
 
     def analyze_and_lock_persona(self, engineered_title: str, psychological_style: str = "") -> dict:
         """تحديد صوت الراوي ونبرته بالعربية"""
@@ -56,7 +57,7 @@ class CinematicPersonaAgent:
 
         return {
             "voice_gender": locked_gender,
-            "voice_tone": selected_tone
+            "voice_tone": selected_tone,
         }
 
     def review_and_fix_coherence(self, model_name: str, story_text: str) -> tuple[bool, str, str]:
@@ -70,7 +71,7 @@ class CinematicPersonaAgent:
             f"القصة:\n{story_text}"
         )
 
-        verdict = self._call_ollama(model_name, eval_prompt, temp=0.1, max_tokens=150)
+        verdict = query_gemini_cloud(eval_prompt)
         if not verdict or verdict.upper().startswith("VALID"):
             return False, story_text, "الشخصيات والأسماء والحبكة متناسقة تماماً."
 
@@ -82,7 +83,7 @@ class CinematicPersonaAgent:
             "اكتب القصة المصححة كاملة مباشرة دون أي مقدمات:\n\n"
             f"{story_text}"
         )
-        improved_story = self._call_ollama(model_name, fix_prompt, temp=0.4, max_tokens=650)
+        improved_story = query_gemini_cloud(fix_prompt)
         if improved_story and len(improved_story.split()) >= 50:
             return True, improved_story, reason
 
@@ -97,7 +98,7 @@ class CinematicPersonaAgent:
             f"القصة:\n{story_text}\n\n"
             "الشخصيات الموجودة في القصة فقط:"
         )
-        raw_output = self._call_ollama(model_name, prompt, temp=0.1, max_tokens=250)
+        raw_output = query_gemini_cloud(prompt)
         raw_lines = raw_output.splitlines()
         clean_lines = []
         for line in raw_lines:
@@ -146,5 +147,5 @@ class CinematicPersonaAgent:
 
 if __name__ == "__main__":
     agent = CinematicPersonaAgent()
-    report, msg, modified = agent.process_latest_arabic_story("qwen2.5:0.5b")
+    report, msg, modified = agent.process_latest_arabic_story("gemini-4-hydrogen")
     print(f"Modified: {modified} | Note: {msg}\n{report}")
