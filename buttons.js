@@ -9,6 +9,7 @@ document.addEventListener("DOMContentLoaded", () => {
    const q4 = document.querySelector('.start');
    const q5 = document.getElementById('wait-minutes');
 
+   
    loadButtonsState();
    setInterval(loadButtonsState, 3000);
 
