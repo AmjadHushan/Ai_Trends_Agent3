@@ -8,8 +8,34 @@ import sqlite3
 from database_stage2_txt import get_db2_connection, init_db2
 from database_stage3_topics import get_db3_connection, init_db3
 import chat_server, table_server, buttons_server, progress_server
+from database_stage4_voices import get_db4_connection
+from database_stage5_effects import get_db5_connection
+from database_stage6_video import get_db6_connection
 
 app = FastAPI(title="Ai-Trends1111 Server")
+
+
+   
+@app.get("/api/stage4")
+def view_stage4():
+    conn = get_db4_connection()
+    rows = conn.execute("SELECT * FROM voice_segments ORDER BY id DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+@app.get("/api/stage5")
+def view_stage5():
+    conn = get_db5_connection()
+    rows = conn.execute("SELECT * FROM media_cues ORDER BY id DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+@app.get("/api/stage6")
+def view_stage6():
+    conn = get_db6_connection()
+    rows = conn.execute("SELECT * FROM rendered_videos ORDER BY id DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 app.add_middleware(
     CORSMiddleware,
